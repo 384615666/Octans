@@ -5491,6 +5491,108 @@ static void test_sony_h9(void) {
     ASSERT_EQ_INT(0, octans_h9_parse(b, sizeof(b), &r));
 }
 
+static void test_delux_m900_cmk75_togar_t9(void) {
+    octans_hid_info_t info;
+    octans_proto_reading_t r;
+
+    /* 1. Delux M900 Pro+ (320F:2260 4K dongle / 226D wired) & sibling EVision 320F mice */
+    memset(&info, 0, sizeof(info));
+    info.vid = 0x320Fu;
+    info.usage_page = 0xFF1Cu;
+    info.usage = 0x0092u;
+    info.input_len = 64u;
+    info.output_len = 64u;
+    const uint16_t delux_pids[] = {0x2260u, 0x226Du, 0x225Bu, 0x225Au, 0x2271u, 0x2289u};
+    for (size_t i = 0; i < sizeof(delux_pids) / sizeof(delux_pids[0]); ++i) {
+        info.pid = delux_pids[i];
+        ASSERT_EQ_INT((int)VAR_INDEP_DELUX_M618, first_matching_variant_info(&info));
+    }
+    /* Negative collisions: ATK 320F:5088, KZZI 320F:22FD, SONiX wired 320F:505E must stay unaffected */
+    info.pid = 0x5088u;
+    ASSERT_EQ_INT((int)VAR_KB_ATK_EVISION, first_matching_variant_info(&info));
+    info.pid = 0x22FDu;
+    ASSERT_EQ_INT((int)VAR_KB_ATK_EVISION, first_matching_variant_info(&info));
+    info.pid = 0x505Eu;
+    ASSERT_EQ_INT(-1, first_matching_variant_info(&info));
+
+    /* Live captured Delux M900 Pro+ 4K (320F:2260) reply: 51% discharging */
+    uint8_t m900_live[64] = {0x04u, 0xD4u, 0x6Eu, 0x1Au, 0x06u, 0x00u, 0x00u, 0x00u, 0x33u, 0x00u};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_delux_m618(m900_live, sizeof(m900_live), &r));
+    ASSERT_EQ_INT(1, r.valid);
+    ASSERT_EQ_INT(51, r.battery_percent);
+    ASSERT_EQ_INT(OCTANS_PWR_DISCHARGING, r.power_state);
+
+    /* Cross-bus merge: 320F:2260 (2.4G) + 320F:226D (Wired) collapse into 1 Delux M900 Pro+ card */
+    octans_merge_state_t ms;
+    octans_merge_init(&ms);
+    octans_proto_reading_t dlx_pair[2];
+    octans_reading_init(&dlx_pair[0]);
+    dlx_pair[0].valid = 1; dlx_pair[0].vid = 0x320Fu; dlx_pair[0].pid = 0x2260u;
+    dlx_pair[0].kind = OCTANS_DEV_MOUSE; dlx_pair[0].conn = OCTANS_CONN_DONGLE_24G;
+    dlx_pair[0].battery_percent = 51; dlx_pair[0].power_state = OCTANS_PWR_DISCHARGING;
+    strcpy(dlx_pair[0].stable_id, "320f:vid_320f&pid_2260&a");
+    wcscpy(dlx_pair[0].brand, L"Delux"); wcscpy(dlx_pair[0].name, L"Delux M900 Pro+");
+    octans_reading_init(&dlx_pair[1]);
+    dlx_pair[1].valid = 1; dlx_pair[1].vid = 0x320Fu; dlx_pair[1].pid = 0x226Du;
+    dlx_pair[1].kind = OCTANS_DEV_MOUSE; dlx_pair[1].conn = OCTANS_CONN_WIRED;
+    dlx_pair[1].battery_percent = 52; dlx_pair[1].power_state = OCTANS_PWR_CHARGING;
+    strcpy(dlx_pair[1].stable_id, "320f:vid_320f&pid_226d&b");
+    wcscpy(dlx_pair[1].brand, L"Delux"); wcscpy(dlx_pair[1].name, L"Delux M900 Pro+ (Wired)");
+    octans_merge_apply(&ms, dlx_pair, 2, 1000u);
+    octans_device_view_t views[8];
+    ASSERT_EQ_INT(1, (int)octans_merge_export(&ms, views, 8));
+    ASSERT_EQ_INT(52, views[0].battery_percent);
+    ASSERT_EQ_INT(OCTANS_PWR_CHARGING, views[0].power_state);
+    ASSERT_EQ_INT(OCTANS_CONN_DONGLE_24G, views[0].conn);
+
+    /* 2. FL-Esports CMK75 (3151:4011) modern RongYuan 0xF7 sleep vs awake distinction */
+    ASSERT_EQ_INT((int)VAR_KB_RONGYUAN_F7, first_matching_variant(0x3151u, 0x4011u, 0xFFFFu, 0x0002u, 2));
+    /* Real captured CMK75 sleeping frame: d[3]=1 (offline/asleep), d[4]=1 (no mouse), d[5]=1 (canSend), d[6]=1 (kb) */
+    uint8_t cmk75_sleep[65] = {0x00u, 0x00u, 0x4Eu, 0x00u, 0x01u, 0x01u, 0x01u, 0x01u};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_rongyuan_f7(cmk75_sleep, sizeof(cmk75_sleep), &r));
+    ASSERT_EQ_INT(0, r.valid);
+    ASSERT_EQ_INT(1, r.asleep);
+    ASSERT_EQ_INT(OCTANS_DEV_KEYBOARD, r.kind);
+    ASSERT_EQ_INT(OCTANS_PWR_SLEEPING, r.power_state);
+
+    /* Awake CMK75 frame: d[3]=0 (online), d[1]=0x4E (78%) -> 78% Discharging */
+    uint8_t cmk75_awake[65] = {0x00u, 0x00u, 0x4Eu, 0x00u, 0x00u, 0x01u, 0x01u, 0x01u};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_rongyuan_f7(cmk75_awake, sizeof(cmk75_awake), &r));
+    ASSERT_EQ_INT(1, r.valid);
+    ASSERT_EQ_INT(0, r.asleep);
+    ASSERT_EQ_INT(78, r.battery_percent);
+    ASSERT_EQ_INT(OCTANS_DEV_KEYBOARD, r.kind);
+    ASSERT_EQ_INT(OCTANS_PWR_DISCHARGING, r.power_state);
+
+    /* Awake CMK75 with canRead=1 and 100% battery */
+    cmk75_awake[1] = 0x01u; cmk75_awake[2] = 100u;
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_rongyuan_f7(cmk75_awake, sizeof(cmk75_awake), &r));
+    ASSERT_EQ_INT(1, r.valid);
+    ASSERT_EQ_INT(100, r.battery_percent);
+    ASSERT_EQ_INT(OCTANS_PWR_DISCHARGING, r.power_state);
+
+    /* 3. TOGAR T9 series wired Sinowealth (258A:00FD/013D/018F/01A1) before 258A:FFFF RK/KZZI wildcard */
+    const uint16_t togar_pids[] = {0x00FDu, 0x013Du, 0x018Fu, 0x01A1u};
+    for (size_t i = 0; i < sizeof(togar_pids) / sizeof(togar_pids[0]); ++i) {
+        ASSERT_EQ_INT((int)VAR_KB_MCHOSE_BY, first_matching_variant(0x258Au, togar_pids[i], 0xFF00u, 0x0001u, 1));
+        ASSERT_EQ_INT((int)VAR_KB_MCHOSE_BY, first_matching_variant(0x258Au, togar_pids[i], 0xFF02u, 0x0001u, 1));
+        int matched_togar = 0;
+        memset(&info, 0, sizeof(info));
+        info.vid = 0x258Au; info.pid = togar_pids[i]; info.usage_page = 0xFF00u; info.usage = 0x0001u;
+        for (size_t j = 0; j < g_protocols_count; ++j) {
+            if (octans_proto_matches_iface(&g_protocols[j], &info)) {
+                matched_togar = (strcmp(g_protocols[j].brand, "TOGAR") == 0);
+                break;
+            }
+        }
+        ASSERT_EQ_INT(1, matched_togar);
+    }
+}
+
 int main(void) {
     test_sony_h9();
     test_checksums_and_curves();
@@ -5547,6 +5649,7 @@ int main(void) {
     test_r98_generic_protocol_exclusion();
     test_lenovo_m6x_pro_receivers();
     test_ikf_v11_pro_2_feature_battery();
+    test_delux_m900_cmk75_togar_t9();
 
     printf("test_engine: %d/%d assertions passed\n",
            g_tests_run - g_tests_failed, g_tests_run);

@@ -2282,11 +2282,11 @@ int octans_proto_parse_rongyuan_f7(const uint8_t *buf, size_t len, octans_proto_
     const uint8_t *d = NULL;
     size_t n = 0;
     if (len >= 8u && (buf[0] == 0x00u || buf[0] == 0x03u) &&
-        ((buf[5] == 0x01u && buf[7] == 0x01u) ||
+        ((buf[5] == 0x01u && buf[6] == 0x00u && buf[7] == 0x01u) ||
          (buf[1] <= 0x01u && buf[6] == 0x01u && buf[7] >= 1u && buf[7] <= 3u))) {
         d = buf + 1;
         n = len - 1u;
-    } else if ((buf[4] == 0x01u && buf[6] == 0x01u) ||
+    } else if ((buf[4] == 0x01u && buf[5] == 0x00u && buf[6] == 0x01u) ||
                (buf[0] <= 0x01u && buf[5] == 0x01u && buf[6] >= 1u && buf[6] <= 3u)) {
         d = buf;
         n = len;
@@ -2294,8 +2294,10 @@ int octans_proto_parse_rongyuan_f7(const uint8_t *buf, size_t len, octans_proto_
         return 0;
     }
     if (n < 7u) return 0;
-    /* Legacy keyboard report (d[4]==1, d[6]==1: d[1]=pct, d[3]=charging) */
-    if (d[4] == 0x01u && d[6] == 0x01u) {
+    /* Legacy keyboard report (d[4]==1, d[5]==0, d[6]==1: d[1]=pct, d[3]=charging).
+     * Modern RongYuan 2.4G dongles (e.g. FL-Esports CMK75 3151:4011) set d[5]=canSend=1
+     * and use d[3]=0 online / d[3]=1 sleeping; must NOT fall into legacy charging branch! */
+    if (d[4] == 0x01u && d[5] == 0x00u && d[6] == 0x01u) {
         if (d[1] > 100u || d[3] > 1u) return 0;
         if (d[1] == 0u && d[3] == 0u) return 0; /* uninitialized dongle SRAM */
         out->battery_percent = (int8_t)d[1];
@@ -4799,6 +4801,7 @@ static void init_reading_from_entry(const proto_entry_t *e,
             e->variant != VAR_INDEP_CHAOS_M2 &&
             !(e->variant == VAR_INDEP_AULA_SC900 && e->interface_num == 3) &&
             e->variant != VAR_INDEP_RAWM_JSON &&
+            e->variant != VAR_INDEP_DELUX_M618 &&
             !(info->vid == 0x25A7u && (info->pid == 0xFA7Cu || info->pid == 0xFA7Bu) &&
               e->variant == VAR_COMPX_B_FEATURE)) {
             wcsncpy(r->name, info->product, 63);
