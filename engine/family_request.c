@@ -3738,7 +3738,14 @@ void octans_proto_build_delux_m618(uint8_t out64[64]) {
 
 int octans_proto_parse_delux_m618(const uint8_t *buf, size_t len, octans_proto_reading_t *out) {
     if (!buf || !out || len < 10u) return 0;
-    if (buf[0] != 0x04u || buf[3] != 0x1Au) return 0;
+    if (buf[0] != 0x04u) return 0;
+    /* Delux 4K dongle (e.g. 320F:2260) replies 04 00 00 50 06 ... while mouse is sleeping/off. */
+    if (buf[3] == 0x50u && buf[4] == 0x06u) {
+        out->asleep = 1;
+        out->power_state = OCTANS_PWR_SLEEPING;
+        return 1;
+    }
+    if (buf[3] != 0x1Au) return 0;
     if (buf[8] == 0u) {
         out->offline = 1;
         out->power_state = OCTANS_PWR_OFFLINE;

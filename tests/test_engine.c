@@ -5523,6 +5523,14 @@ static void test_delux_m900_cmk75_togar_t9(void) {
     ASSERT_EQ_INT(51, r.battery_percent);
     ASSERT_EQ_INT(OCTANS_PWR_DISCHARGING, r.power_state);
 
+    /* Live captured Delux M900 Pro+ 4K sleeping NAK: 04 00 00 50 06 ... 31 (must report sleeping, not stale battery) */
+    uint8_t m900_sleep[64] = {0x04u, 0x00u, 0x00u, 0x50u, 0x06u, 0x00u, 0x00u, 0x00u, 0x31u, 0x00u};
+    octans_reading_init(&r);
+    ASSERT_EQ_INT(1, octans_proto_parse_delux_m618(m900_sleep, sizeof(m900_sleep), &r));
+    ASSERT_EQ_INT(0, r.valid);
+    ASSERT_EQ_INT(1, r.asleep);
+    ASSERT_EQ_INT(OCTANS_PWR_SLEEPING, r.power_state);
+
     /* Cross-bus merge: 320F:2260 (2.4G) + 320F:226D (Wired) collapse into 1 Delux M900 Pro+ card */
     octans_merge_state_t ms;
     octans_merge_init(&ms);
